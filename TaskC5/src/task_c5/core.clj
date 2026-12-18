@@ -9,12 +9,13 @@
    :used-counter (ref 0)
    :available (ref true)})
 
-(defn take-forks [left right]
+(defn take-forks [left right barrier]
   (loop [] 
     (if (dosync 
           (print (str "try take forks: " (:id left) ", " (:id right) "\n"))
           (ensure (:available left))
           (ensure (:available right))
+          (.await barrier)
           (when (and @(:available left) 
                      @(:available right)) 
             (alter (:available left) not) 
@@ -23,9 +24,7 @@
             (alter (:used-counter right) inc) 
             true)) 
       true 
-      (do 
-        (Thread/sleep 10) 
-        (recur)))))
+      (recur))))
 
 (defn release-forks [left right]
   (dosync
@@ -45,9 +44,11 @@
 (defn eat [phil food barrier]
   (when (pos? @food)
     (take-forks (:left-fork phil)
-                (:right-fork phil))
-    (.await barrier)
+                (:right-fork phil)
+                barrier)
+    (print (str "took forks: " (:id (:left-fork phil)) ", " (:id (:right-fork phil)) "\n"))
     (dosync 
+      (print "new eat attempt\n")
       (swap! eat-attempts inc)
       (Thread/sleep (:dining-time phil))
       (ensure food)
@@ -59,10 +60,13 @@
   (future
     (try
       (while (and (pos? @food) (not (.isBroken barrier)))
+        (print (str "new round for phil " (:id phil) "\n"))
         (Thread/sleep (:thinking-time phil))
         (eat phil food barrier))
-        (catch BrokenBarrierException _ nil))
-    (.reset barrier)))
+        (catch BrokenBarrierException _ nil)
+        (catch Exception _ (print "Exception!\n")))
+    (when (not (.isBroken barrier)) (.reset barrier))
+    (print "Done\n")))
 
 (defn cyclic-pairs [lst]
   (partition 2 1 (concat lst [(first lst)])))
